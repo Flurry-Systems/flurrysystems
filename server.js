@@ -386,6 +386,68 @@ app.delete('/api/staff/:id', requireSuperAdmin, (req, res) => {
   res.json({ success: true });
 });
 
+// ── API: Publish to Medium ───────────────────────────────────────────────────
+// Medium stopped issuing new integration tokens in 2023, but self-issued
+// tokens generated before then (medium.com/me/settings → Integration Tokens)
+// still work against this same API.
+let mediumAuthorId = null;
+
+async function getMediumAuthorId() {
+  if (mediumAuthorId) return mediumAuthorId;
+  const r = await fetch('https://api.medium.com/v1/me', {
+    headers: { 'Authorization': `Bearer ${process.env.MEDIUM_INTEGRATION_TOKEN}` }
+  });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.errors?.[0]?.message || 'Could not authenticate with Medium');
+  mediumAuthorId = d.data.id;
+  return mediumAuthorId;
+}
+
+app.post('/api/posts/:id/publish-to-medium', requireSuperAdmin, async (req, res) => {
+  if (!process.env.MEDIUM_INTEGRATION_TOKEN) {
+    return res.status(500).json({ error: 'Medium not configured — add MEDIUM_INTEGRATION_TOKEN to .env' });
+  }
+
+  const id = parseInt(req.params.id, 10);
+  const manifest = readManifest();
+  const idx = manifest.findIndex(p => p.id === id);
+  if (idx === -1) return res.status(404).json({ error: 'Post not found' });
+  const post = manifest[idx];
+
+  try {
+    const html = fs.readFileSync(path.join(POSTS_DIR, post.filename), 'utf8');
+    const $ = cheerio.load(html);
+    const content = $('.post-body').html();
+    if (!content) return res.status(400).json({ error: 'Could not extract post content' });
+
+    const authorId = await getMediumAuthorId();
+    const r = await fetch(`https://api.medium.com/v1/users/${authorId}/posts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${process.env.MEDIUM_INTEGRATION_TOKEN}`
+      },
+      body: JSON.stringify({
+        title: post.title,
+        contentFormat: 'html',
+        content,
+        tags: [post.tag].filter(Boolean),
+        canonicalUrl: `https://flurrysystems.com/posts/${post.filename}`,
+        publishStatus: 'public'
+      })
+    });
+    const d = await r.json();
+    if (!r.ok) return res.status(400).json({ error: d.errors?.[0]?.message || 'Medium rejected the post' });
+
+    manifest[idx] = { ...post, medium_url: d.data.url };
+    writeManifest(manifest);
+
+    res.json({ success: true, url: d.data.url });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ── API: Import from URL (Substack → Blog) ────────────────────────────────────
 app.post('/api/import', requireSuperAdmin, async (req, res) => {
   const { url } = req.body;

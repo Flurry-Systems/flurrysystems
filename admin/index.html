@@ -1455,6 +1455,11 @@
               <button class="btn-sm btn-ghost" onclick="copyForSubstack('${esc(p.filename)}')" title="Copy HTML to paste into Substack">
                 Copy for Substack
               </button>
+              ${p.status === 'draft' ? '' : (
+                p.medium_url
+                  ? `<a class="btn-sm btn-ghost" href="${esc(p.medium_url)}" target="_blank">View on Medium ↗</a>`
+                  : `<button class="btn-sm btn-ghost" id="mediumBtn${p.id}" onclick="publishToMedium(${p.id})">Publish to Medium</button>`
+              )}
               <button class="btn-sm btn-danger" onclick="deletePost(${p.id}, '${esc(p.title)}')">Delete</button>
             </div>
           </td>
@@ -1474,6 +1479,31 @@
         showToast('Copied! Paste it into Substack\'s editor.', 'success');
       } catch {
         showToast('Copy failed — try opening the post and copying manually', 'error');
+      }
+    }
+
+    // ── Publish to Medium ─────────────────────────────────────────────────────
+    async function publishToMedium(id) {
+      const btn = document.getElementById('mediumBtn' + id);
+      const originalLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Publishing…';
+
+      try {
+        const r = await fetch(`/api/posts/${id}/publish-to-medium`, { method: 'POST' });
+        const d = await r.json();
+        if (r.ok) {
+          await loadPosts();
+          showToast('Published to Medium!', 'success');
+        } else {
+          showToast(d.error || 'Failed to publish to Medium', 'error');
+          btn.disabled = false;
+          btn.textContent = originalLabel;
+        }
+      } catch {
+        showToast('Connection error', 'error');
+        btn.disabled = false;
+        btn.textContent = originalLabel;
       }
     }
 
